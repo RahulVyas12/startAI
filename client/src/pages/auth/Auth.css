@@ -1,0 +1,58 @@
+.auth-page {
+  min-height: 100vh;
+  background: linear-gradient(135deg, #eef2ff 0%, #f0f9ff 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.auth-card {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 36px;
+  width: 100%;
+  max-width: 420px;
+  box-shadow: var(--shadow-lg);
+}
+
+.auth-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.auth-logo__icon { font-size: 24px; color: var(--primary); }
+.auth-logo__name { font-size: 22px; font-weight: 800; color: var(--text-primary); letter-spacing: -0.5px; }
+
+.auth-title {
+  font-size: 22px;
+  font-weight: 700;
+  text-align: center;
+  margin-bottom: 4px;
+}
+
+.auth-sub {
+  font-size: 14px;
+  color: var(--text-secondary);
+  text-align: center;
+  margin-bottom: 24px;
+}
+
+.auth-switch {
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-top: 18px;
+}
+.auth-switch a { color: var(--primary); font-weight: 600; }
+
+.auth-demo { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); text-align: center; }
+.auth-demo__grid { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 6px; }
+.auth-demo__btn {
+  padding: 5px 12px; border: 1px solid var(--border-dark); border-radius: var(--radius);
+  font-size: 12px; background: var(--bg); cursor: pointer; color: var(--text-secondary);
+}
+.auth-demo__btn:hover { background: var(--border); color: var(--text-primary); }
