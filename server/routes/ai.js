@@ -4,35 +4,87 @@ const { authenticate, requireRole, logAction } = require('../middleware/auth');
 
 const router = express.Router();
 
+// Get access token for service account AQ. keys
+async function getAccessToken(apiKey) {
+  try {
+    const fetch = require('node-fetch');
+    // Exchange the API key for an access token using Google's token endpoint
+    const response = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion: apiKey,
+      }),
+    });
+    if (response.ok) {
+      const data = await response.json();
+      return data.access_token;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // Call AI API (Gemini or OpenAI)
 async function callAI(prompt) {
   const apiKey = process.env.AI_API_KEY;
   const apiUrl = process.env.AI_API_URL;
 
   if (!apiKey || apiKey === 'your_gemini_or_openai_key_here') {
-    // Return mock response for development
     return generateMockResponse(prompt);
   }
 
   try {
     const fetch = require('node-fetch');
 
-    // Detect Gemini vs OpenAI by URL
+    // Gemini
     if (apiUrl && apiUrl.includes('generativelanguage.googleapis.com')) {
-      const url = `${apiUrl}?key=${apiKey}`;
+      const isServiceAccountKey = apiKey.startsWith('AQ.');
+
+      let url, headers;
+
+      if (isServiceAccountKey) {
+        // Service account key — use as Bearer token directly
+        url = apiUrl;
+        headers = {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`,
+          'x-goog-api-key': apiKey,
+        };
+      } else {
+        // Simple AIzaSy... key — append as query param
+        url = `${apiUrl}?key=${apiKey}`;
+        headers = { 'Content-Type': 'application/json' };
+      }
+
+      console.log('Calling Gemini API:', apiUrl);
+
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.7, maxOutputTokens: 1500 },
+          generationConfig: { temperature: 0.7, maxOutputTokens: 2000 },
         }),
         timeout: 30000,
       });
 
-      if (!response.ok) throw new Error(`Gemini API error: ${response.status}`);
+      if (!response.ok) {
+        const errBody = await response.text();
+        console.error(`Gemini API error ${response.status}:`, errBody);
+        return null;
+      }
+
       const data = await response.json();
-      return data.candidates?.[0]?.content?.parts?.[0]?.text || null;
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) {
+        console.error('Gemini empty response:', JSON.stringify(data));
+        return null;
+      }
+      return text;
+
     } else {
       // OpenAI
       const response = await fetch(apiUrl || 'https://api.openai.com/v1/chat/completions', {
@@ -44,13 +96,18 @@ async function callAI(prompt) {
         body: JSON.stringify({
           model: process.env.AI_MODEL || 'gpt-3.5-turbo',
           messages: [{ role: 'user', content: prompt }],
-          max_tokens: 1500,
+          max_tokens: 2000,
           temperature: 0.7,
         }),
         timeout: 30000,
       });
 
-      if (!response.ok) throw new Error(`OpenAI API error: ${response.status}`);
+      if (!response.ok) {
+        const errBody = await response.text();
+        console.error(`OpenAI API error ${response.status}:`, errBody);
+        return null;
+      }
+
       const data = await response.json();
       return data.choices?.[0]?.message?.content || null;
     }
@@ -61,7 +118,6 @@ async function callAI(prompt) {
 }
 
 function generateMockResponse(prompt) {
-  // Demo response when no API key is configured
   if (prompt.includes('SWOT')) {
     return `## SWOT Analysis
 
@@ -161,7 +217,6 @@ router.post('/analyze', authenticate, requireRole('Founder'), async (req, res) =
   }
 
   try {
-    // Ownership check
     const ideaResult = await pool.query(
       `SELECT i.*, s.name as startup_name FROM startup_ideas i
        JOIN startups s ON s.startup_id = i.startup_id
@@ -175,10 +230,9 @@ router.post('/analyze', authenticate, requireRole('Founder'), async (req, res) =
 
     const idea = ideaResult.rows[0];
 
-    // Build prompt based on type
-    let prompt = '';
     const base = `Startup: "${idea.startup_name}"\nProblem: ${idea.problem}\nSolution: ${idea.solution}\nTarget Market: ${idea.target_market || 'Not specified'}`;
 
+    let prompt = '';
     if (type === 'SWOT') {
       prompt = `Perform a detailed SWOT analysis for this startup idea. Provide Strengths, Weaknesses, Opportunities, and Threats in structured format. End with a Readiness Score out of 100.\n\n${base}`;
     } else if (type === 'BMC') {
@@ -209,26 +263,21 @@ router.post('/analyze', authenticate, requireRole('Founder'), async (req, res) =
 
     await logAction(req.user.user_id, 'AI analysis generated', `Type: ${type}, Idea: ${idea_id}`, req.ip);
 
-    res.json({
-      message: 'Analysis complete.',
-      report: report.rows[0],
-    });
+    res.json({ message: 'Analysis complete.', report: report.rows[0] });
   } catch (err) {
     console.error('AI analyze error:', err);
     res.status(500).json({ message: 'Server error during analysis.' });
   }
 });
 
-// GET /api/ai/reports — Get all AI reports for founder's startup
+// GET /api/ai/reports
 router.get('/reports', authenticate, requireRole('Founder'), async (req, res) => {
   try {
     const startup = await pool.query(
       'SELECT startup_id FROM startups WHERE founder_id = $1',
       [req.user.user_id]
     );
-    if (startup.rows.length === 0) {
-      return res.json({ reports: [] });
-    }
+    if (startup.rows.length === 0) return res.json({ reports: [] });
 
     const result = await pool.query(
       `SELECT r.*, i.problem FROM ai_reports r
@@ -256,12 +305,9 @@ router.get('/reports/:id', authenticate, async (req, res) => {
       return res.status(404).json({ message: 'Report not found.' });
     }
     const report = result.rows[0];
-
-    // Access control
     if (req.user.role === 'Founder' && report.founder_id !== req.user.user_id) {
       return res.status(403).json({ message: 'Access denied.' });
     }
-
     res.json({ report });
   } catch (err) {
     console.error(err);
